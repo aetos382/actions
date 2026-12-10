@@ -86,11 +86,22 @@ if ! grep -qxF -- "${GITHUB_JOB}" <<<"${jobs}"; then
   exit 1
 fi
 
+checked=0
+missing=0
 while IFS= read -r job; do
-  if [ "${job}" != "${GITHUB_JOB}" ] && ! jq -e --arg job "${job}" 'has($job)' <<<"${NEEDS}" >/dev/null; then
+  [ "${job}" != "${GITHUB_JOB}" ] || continue
+  checked=$((checked + 1))
+  if ! jq -e --arg job "${job}" 'has($job)' <<<"${NEEDS}" >/dev/null; then
     echo "::error file=${workflow_path}::Job ${job} is not listed under needs of ${GITHUB_JOB}."
-    status=1
+    missing=1
   fi
 done <<<"${jobs}"
+
+# 成功したときも、構造の確認をしたことがログで分かるように出す。
+if [ "${missing}" -eq 0 ]; then
+  echo "All ${checked} other jobs in ${workflow_path} are listed under needs of ${GITHUB_JOB}."
+else
+  status=1
+fi
 
 exit "${status}"

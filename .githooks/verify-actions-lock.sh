@@ -42,14 +42,18 @@ fi
 # 作業ツリーではなくステージされた内容を検証する。
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
-git ls-files -z -- '.github/workflows' | git checkout-index --prefix="${tmp_dir}/" -z --stdin
+# ワークフローだけでなく、ステージされたファイルをすべて書き出す。$/ で参照する同じリポジトリの
+# action の action.yml も、gh actions-lock がたどるため。
+git checkout-index --all --prefix="${tmp_dir}/"
 
 # --verify-local はオフラインで、各 uses がロックファイルのエントリと対応しているかを見る。
 # エントリの無い uses、ref の食い違い、残っているワークフローの記録にあって uses の無いエントリは
 # 失敗になる。消したワークフローの記録や、どこからも参照されない dependencies のエントリは
 # 検出されない（v0.2.0 で確認）。
 # コミット SHA の正しさは見ないので、CI の actions-lock ジョブ（--verify）で確かめる。
-if ! (cd "${tmp_dir}" && gh actions-lock --no-interactive --verify-local); then
+# 一時ディレクトリは Git のリポジトリではないので、$/ の参照を解決するリポジトリのルートを
+# GH_ACTIONS_LOCK_REPO_ROOT で教える。教えないと、$/ の参照があると失敗する（v0.5.1 で確認）。
+if ! (cd "${tmp_dir}" && GH_ACTIONS_LOCK_REPO_ROOT="${tmp_dir}" gh actions-lock --no-interactive --verify-local); then
   echo 'verify-actions-lock: run "gh actions-lock" and stage the result.' >&2
   exit 1
 fi

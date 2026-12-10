@@ -1,0 +1,28 @@
+name: ci-passed
+description: >-
+  ワークフローのほかのジョブの結果を 1 つのチェックにまとめる集約ジョブの検査。needs の結果がすべて
+  success であることと、自分以外のジョブがすべて needs にあることを確かめる。
+
+inputs:
+  needs:
+    description: >-
+      呼ぶジョブの needs コンテキストを toJSON(needs) で JSON にしたもの。
+    required: true
+  allow-skipped:
+    description: >-
+      skipped で終わっても成功として扱うジョブの ID。空白か改行で区切る。needs にないジョブ ID を
+      書くと失敗する。
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check the jobs
+      shell: bash
+      env:
+        NEEDS: ${{ inputs.needs }}
+        ALLOW_SKIPPED: ${{ inputs.allow-skipped }}
+        # ワークフローのファイルを API で読むのに使う。呼ぶジョブに contents: read が要る。
+        GH_TOKEN: ${{ github.token }}
+      run: bash "${GITHUB_ACTION_PATH}/ci-passed.sh"

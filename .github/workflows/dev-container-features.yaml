@@ -1,0 +1,180 @@
+# Dev Container Features のリポジトリの CI。Feature の検証、ShellCheck、README の確認と、各 Feature の
+# テストを行う。呼ぶ側には、ほかに集約ジョブ ci-passed を置く（README.md を参照）。
+#
+# 呼ぶ側のリポジトリを checkout して検査する。ジョブのコメントは英語で、呼ぶ側のログに出るエラーも英語にする。
+name: "Dev Container Features"
+on:
+  workflow_call:
+    inputs:
+      devcontainer-cli-version:
+        description: "The version of the devcontainer CLI to run the tests and generate the READMEs with, as X.Y.Z."
+        type: string
+        required: true
+      base-images:
+        description: "The base images that every Feature is tested on, one per line. These are the platforms the repository supports."
+        type: string
+        required: true
+      runners:
+        description: "The architectures the repository supports, one '<architecture>: <runner label>' per line."
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DEVCONTAINER_CLI_VERSION: ${{ inputs.devcontainer-cli-version }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Validate devcontainer-feature.json files"
+        if: hashFiles('src/*/devcontainer-feature.json') != ''
+        uses: devcontainers/action@v1.4.4
+        with:
+          validate-only: "true"
+          base-path-to-features: "./src"
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # ShellCheck is preinstalled on the GitHub-hosted Ubuntu runners. Scripts are collected from `git`
+      # so that adding one needs no change here; a script without the `.sh` extension is out of scope.
+      # The file list is printed because ShellCheck says nothing on success.
+      - name: "Run ShellCheck"
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t files < <(git ls-files -z '*.sh')
+          if [ "${#files[@]}" -eq 0 ]; then
+            # An empty selection is expected only before the first Feature is added. Once `src/` has a
+            # Feature, it means the pathspec is broken.
+            if compgen -G 'src/*/devcontainer-feature.json' >/dev/null; then
+              echo '::error::No shell script matched the pathspec. The file selection is broken.' >&2
+              exit 1
+            fi
+            echo 'No shell scripts yet.'
+            exit 0
+          fi
+          printf 'Checking %s\n' "${files[@]}"
+          shellcheck -- "${files[@]}"
+
+  # Each Feature's `README.md` is generated from its `devcontainer-feature.json` and `NOTES.md`, and
+  # committed with the change that affects it. This job generates them again and fails when a
+  # committed one differs, so that a stale README is caught in the pull request, before a release
+  # publishes it.
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Existing READMEs are removed first, so that when the CLI skips a Feature (it only logs an
+      # error for a `devcontainer-feature.json` in which it finds no `id`), its committed README
+      # shows up as a deleted file. A skipped Feature without a committed README does not show up
+      # here; the `validate` job fails on it. `git add --intent-to-add` makes a generated README
+      # that was never committed show up in `git diff` too. `--project-folder` is the folder that
+      # holds the Feature directories, despite the CLI's help text: given the repository root, it
+      # generates nothing.
+      - name: "Check that each README.md is generated"
+        run: |
+          set -euo pipefail
+          if ! compgen -G 'src/*/devcontainer-feature.json' >/dev/null; then
+            echo 'No Features yet.'
+            exit 0
+          fi
+          rm -f -- src/*/README.md
+          npx --yes "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}" features generate-docs \
+            --project-folder src \
+            --namespace "${GITHUB_REPOSITORY,,}" \
+            --github-owner "${GITHUB_REPOSITORY_OWNER}" \
+            --github-repo "${GITHUB_REPOSITORY#*/}"
+          git add --intent-to-add --ignore-removal -- src
+          if ! git diff --exit-code -- 'src/*/README.md'; then
+            echo "::error::A README.md differs from what devcontainer CLI ${DEVCONTAINER_CLI_VERSION} generates (diff above). Run the generate-readmes.sh of the dev-container-feature-development plugin and commit the result." >&2
+            exit 1
+          fi
+
+  # Lists what the `test` job tests: every Feature under `src/`, and `_global` when
+  # `test/_global/scenarios.json` exists. A Feature added to `src/` is tested with no change here.
+  features:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+      base-images: ${{ steps.lists.outputs.base-images }}
+      runners: ${{ steps.lists.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # The lists are checked once here, rather than in every call of the test workflow.
+      - name: "Check the base images and the runners"
+        id: lists
+        env:
+          BASE_IMAGES: ${{ inputs.base-images }}
+          RUNNERS: ${{ inputs.runners }}
+        run: |
+          set -euo pipefail
+          # One image per line. Blank lines are ignored.
+          images="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${BASE_IMAGES}")"
+          if ! jq -e 'length > 0 and all(test("^[^\\s]+$"))' <<< "${images}" >/dev/null; then
+            echo "::error::base-images must list at least one image, one per line: ${images}"
+            exit 1
+          fi
+          if ! jq -e 'length == (unique | length)' <<< "${images}" >/dev/null; then
+            echo "::error::base-images lists an image more than once: ${images}"
+            exit 1
+          fi
+          # One `<architecture>: <runner label>` per line. Blank lines are ignored.
+          lines="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${RUNNERS}")"
+          if ! jq -e 'length > 0 and all(test("^[a-z0-9_]+: *[^\\s:]+$"))' <<< "${lines}" >/dev/null; then
+            echo "::error::runners must list at least one line of the form '<architecture>: <runner label>': ${lines}"
+            exit 1
+          fi
+          runners="$(jq -c 'map(capture("^(?<key>[^:]+): *(?<value>.+)$")) | from_entries' <<< "${lines}")"
+          if ! jq -e --argjson lines "${lines}" 'length == ($lines | length)' <<< "${runners}" >/dev/null; then
+            echo "::error::runners lists an architecture more than once: ${lines}"
+            exit 1
+          fi
+          echo "base-images=${images}" >> "${GITHUB_OUTPUT}"
+          echo "runners=${runners}" >> "${GITHUB_OUTPUT}"
+          echo "Base images: ${images}"
+          echo "Runners: ${runners}"
+
+      - name: "List the Features to test"
+        id: list
+        run: |
+          set -euo pipefail
+          targets=()
+          for json in src/*/devcontainer-feature.json; do
+            [ -e "${json}" ] || continue
+            id="${json#src/}"
+            targets+=("${id%/devcontainer-feature.json}")
+          done
+          if [ -e test/_global/scenarios.json ]; then
+            targets+=(_global)
+          fi
+          # ShellCheck does not see that `$ARGS` belongs to `jq`, where it is meant to stay unexpanded.
+          # shellcheck disable=SC2016
+          json="$(jq -nc '$ARGS.positional' --args ${targets[@]+"${targets[@]}"})"
+          echo "targets=${json}" >> "${GITHUB_OUTPUT}"
+          echo "Targets: ${json}"
+
+  # Tests each Feature with `dev-container-feature-test.yaml`, on the architectures in `test/<id>/architectures.json`.
+  # The jobs that each call generates do not count toward the limit of 256 jobs of this matrix.
+  test:
+    needs: features
+    # A matrix with no values fails the run, so the job is skipped until the first Feature is added.
+    if: needs.features.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ${{ fromJSON(needs.features.outputs.targets) }}
+    uses: ./.github/workflows/dev-container-feature-test.yaml
+    with:
+      feature: ${{ matrix.feature }}
+      devcontainer-cli-version: ${{ inputs.devcontainer-cli-version }}
+      base-images: ${{ needs.features.outputs.base-images }}
+      runners: ${{ needs.features.outputs.runners }}

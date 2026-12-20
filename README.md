@@ -60,3 +60,5 @@ jobs:
 | `runners` | はい | リポジトリが対応するアーキテクチャーと、そのランナーのラベルです。1 行に 1 つ、`<アーキテクチャー>: <ランナーのラベル>` の形で書きます。 |
 
 各 Feature をテストするアーキテクチャーは、`runners` に書いたものから選び、`test/<id>/architectures.json` に JSON の配列で書きます。このファイルが無い Feature のテストは失敗します。
+
+シナリオ（`test/<id>/scenarios.json` と `test/_global/scenarios.json`）のイメージは、`base-images` のどれかと、digest まで含めて同じ書き方にします。`image` で指定しても、`build.dockerfile` の Dockerfile の `FROM` で指定しても構いません。一覧に無いイメージを使うシナリオ、`ARG` で `FROM` のイメージを決めるシナリオ、イメージを指定しないシナリオがあると、テストは失敗します。

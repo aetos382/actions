@@ -1,0 +1,179 @@
+# Dev Container Features のリポジトリの CI。Feature の検証、ShellCheck、README の確認と、各 Feature の
+# テストを行う。使い方は、リポジトリのルートの README.md を参照。
+#
+# 呼ぶ側のリポジトリを checkout して検査する。エラーのメッセージは、呼ぶ側のログに出るので英語にする。
+name: "Dev Container Features"
+on:
+  workflow_call:
+    inputs:
+      devcontainer-cli-version:
+        description: "テストの実行と README の生成に使う devcontainer CLI のバージョン。X.Y.Z の形で書く。"
+        type: string
+        required: true
+      base-images:
+        description: "どの Feature もテストするベース イメージ。1 行に 1 つ書く。リポジトリが対応するプラットフォームである。"
+        type: string
+        required: true
+      runners:
+        description: "リポジトリが対応するアーキテクチャー。1 行に 1 つ、'<アーキテクチャー>: <ランナーのラベル>' の形で書く。"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DEVCONTAINER_CLI_VERSION: ${{ inputs.devcontainer-cli-version }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Validate devcontainer-feature.json files"
+        if: hashFiles('src/*/devcontainer-feature.json') != ''
+        uses: devcontainers/action@v1.4.4
+        with:
+          validate-only: "true"
+          base-path-to-features: "./src"
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # ShellCheck は GitHub ホステッドの Ubuntu ランナーに入っている。スクリプトは `git` から集めるので、
+      # スクリプトを足してもここを変えなくてよい。拡張子 `.sh` の無いスクリプトは対象にしない。
+      # ShellCheck は成功したときに何も出さないので、ファイルの一覧を出す。
+      - name: "Run ShellCheck"
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t files < <(git ls-files -z '*.sh')
+          if [ "${#files[@]}" -eq 0 ]; then
+            # 1 つも一致しないのは、最初の Feature を足す前だけである。`src/` に Feature があるのに
+            # 一致しないなら、pathspec が壊れている。
+            if compgen -G 'src/*/devcontainer-feature.json' >/dev/null; then
+              echo '::error::No shell script matched the pathspec. The file selection is broken.' >&2
+              exit 1
+            fi
+            echo 'No shell scripts yet.'
+            exit 0
+          fi
+          printf 'Checking %s\n' "${files[@]}"
+          shellcheck -- "${files[@]}"
+
+  # 各 Feature の `README.md` は、`devcontainer-feature.json` と `NOTES.md` から生成し、それに影響する変更と
+  # 一緒にコミットする。このジョブは README を生成し直し、コミットされたものと違えば失敗する。古い README を、
+  # リリースで公開される前に、プル リクエストで見つけるためである。
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # 先に既存の README を消しておく。CLI が Feature を飛ばしたとき（`id` の無い
+      # `devcontainer-feature.json` には、エラーをログに出すだけで終わる）、コミットされた README が
+      # 消えたファイルとして差分に出るようにするためである。コミットされた README の無い Feature を
+      # 飛ばしたときは、ここでは差分に出ないが、`validate` ジョブが失敗する。`git add --intent-to-add` で、
+      # 一度もコミットされていない README を生成したときも `git diff` に出るようにする。CLI のヘルプの
+      # 説明とは違い、`--project-folder` には Feature のディレクトリを入れたフォルダーを渡す。リポジトリの
+      # ルートを渡すと、何も生成しない。
+      - name: "Check that each README.md is generated"
+        run: |
+          set -euo pipefail
+          if ! compgen -G 'src/*/devcontainer-feature.json' >/dev/null; then
+            echo 'No Features yet.'
+            exit 0
+          fi
+          rm -f -- src/*/README.md
+          npx --yes "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}" features generate-docs \
+            --project-folder src \
+            --namespace "${GITHUB_REPOSITORY,,}" \
+            --github-owner "${GITHUB_REPOSITORY_OWNER}" \
+            --github-repo "${GITHUB_REPOSITORY#*/}"
+          git add --intent-to-add --ignore-removal -- src
+          if ! git diff --exit-code -- 'src/*/README.md'; then
+            echo "::error::A README.md differs from what devcontainer CLI ${DEVCONTAINER_CLI_VERSION} generates (diff above). Run the generate-readmes.sh of the dev-container-feature-development plugin and commit the result." >&2
+            exit 1
+          fi
+
+  # `test` ジョブでテストするものを並べる。`src/` の下のすべての Feature と、`test/_global/scenarios.json`
+  # があれば `_global` である。`src/` に Feature を足しても、ここを変えなくてよい。
+  features:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+      base-images: ${{ steps.lists.outputs.base-images }}
+      runners: ${{ steps.lists.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # 一覧は、テストのワークフローを呼ぶたびにではなく、ここで 1 回だけ確かめる。
+      - name: "Check the base images and the runners"
+        id: lists
+        env:
+          BASE_IMAGES: ${{ inputs.base-images }}
+          RUNNERS: ${{ inputs.runners }}
+        run: |
+          set -euo pipefail
+          # 1 行に 1 つのイメージ。空行は無視する。
+          images="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${BASE_IMAGES}")"
+          if ! jq -e 'length > 0 and all(test("^[^\\s]+$"))' <<< "${images}" >/dev/null; then
+            echo "::error::base-images must list at least one image, one per line: ${images}"
+            exit 1
+          fi
+          if ! jq -e 'length == (unique | length)' <<< "${images}" >/dev/null; then
+            echo "::error::base-images lists an image more than once: ${images}"
+            exit 1
+          fi
+          # 1 行に 1 つの `<アーキテクチャー>: <ランナーのラベル>`。空行は無視する。
+          lines="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${RUNNERS}")"
+          if ! jq -e 'length > 0 and all(test("^[a-z0-9_]+: *[^\\s:]+$"))' <<< "${lines}" >/dev/null; then
+            echo "::error::runners must list at least one line of the form '<architecture>: <runner label>': ${lines}"
+            exit 1
+          fi
+          runners="$(jq -c 'map(capture("^(?<key>[^:]+): *(?<value>.+)$")) | from_entries' <<< "${lines}")"
+          if ! jq -e --argjson lines "${lines}" 'length == ($lines | length)' <<< "${runners}" >/dev/null; then
+            echo "::error::runners lists an architecture more than once: ${lines}"
+            exit 1
+          fi
+          echo "base-images=${images}" >> "${GITHUB_OUTPUT}"
+          echo "runners=${runners}" >> "${GITHUB_OUTPUT}"
+          echo "Base images: ${images}"
+          echo "Runners: ${runners}"
+
+      - name: "List the Features to test"
+        id: list
+        run: |
+          set -euo pipefail
+          targets=()
+          for json in src/*/devcontainer-feature.json; do
+            [ -e "${json}" ] || continue
+            id="${json#src/}"
+            targets+=("${id%/devcontainer-feature.json}")
+          done
+          if [ -e test/_global/scenarios.json ]; then
+            targets+=(_global)
+          fi
+          # `$ARGS` は `jq` の変数で、展開しないのが正しいが、ShellCheck にはそれが分からない。
+          # shellcheck disable=SC2016
+          json="$(jq -nc '$ARGS.positional' --args ${targets[@]+"${targets[@]}"})"
+          echo "targets=${json}" >> "${GITHUB_OUTPUT}"
+          echo "Targets: ${json}"
+
+  # 各 Feature を、`test/<id>/architectures.json` のアーキテクチャーで、`dev-container-feature-test.yaml` で
+  # テストする。呼ぶたびにできるジョブは、この matrix のジョブ数の上限 256 には数えない。
+  test:
+    needs: features
+    # 値の無い matrix は実行を失敗させるので、最初の Feature を足すまではジョブを飛ばす。
+    if: needs.features.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ${{ fromJSON(needs.features.outputs.targets) }}
+    uses: ./.github/workflows/dev-container-feature-test.yaml
+    with:
+      feature: ${{ matrix.feature }}
+      devcontainer-cli-version: ${{ inputs.devcontainer-cli-version }}
+      base-images: ${{ needs.features.outputs.base-images }}
+      runners: ${{ needs.features.outputs.runners }}

@@ -1,0 +1,243 @@
+# dev-container-features.yaml が、Feature ごとに 1 回呼ぶ。ほかのリポジトリから直接呼ばない。
+name: "Test a Dev Container Feature"
+on:
+  workflow_call:
+    inputs:
+      feature:
+        description: "テストする Feature の ID。test/_global のシナリオをテストするときは _global。"
+        type: string
+        required: true
+      devcontainer-cli-version:
+        description: "テストの実行に使う devcontainer CLI のバージョン。X.Y.Z の形で書く。"
+        type: string
+        required: true
+      base-images:
+        description: "自動生成のテストを実行するベース イメージ。JSON の配列で渡す。"
+        type: string
+        required: true
+      runners:
+        description: "アーキテクチャーごとのランナー。JSON のオブジェクトで渡す。"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DEVCONTAINER_CLI_VERSION: ${{ inputs.devcontainer-cli-version }}
+
+jobs:
+  # 入力とテストのファイルを確かめ、テストするアーキテクチャーと、アーキテクチャーごとのネイティブの
+  # ランナーを出力する。
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      architectures: ${{ steps.targets.outputs.architectures }}
+      runners: ${{ steps.targets.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # 入力は、スクリプトに展開せずに環境変数で渡す。シェルのコードとして解釈されないようにするためである。
+      - name: "Check the inputs and the test files"
+        id: targets
+        env:
+          FEATURE: ${{ inputs.feature }}
+          RUNNERS: ${{ inputs.runners }}
+        run: |
+          set -euo pipefail
+          # ID は `src/` の下のディレクトリ名から来るので、誤った ID は名前を変えて直す。
+          fix_feature="Rename the Feature: src/${FEATURE}, test/${FEATURE}, and the id in its devcontainer-feature.json."
+          # `jq` で確かめる。確かめた結果が偽なら 1 を返す。`jq` そのものが失敗したときは、ステップを止める。
+          # 壊れたフィルターを、誤った入力として報告しないためである。
+          check() {
+            local status=0
+            jq -e "$@" >/dev/null || status=$?
+            if [ "${status}" -gt 1 ]; then
+              echo "::error::jq failed with exit status ${status} while checking the inputs of '${FEATURE}'."
+              exit 1
+            fi
+            return "${status}"
+          }
+          # ID は、パスに使う前に確かめる。確かめないと、`op/../locale` のような値が Feature `locale` として
+          # 通り、`../` を含む値は `src/` と `test/` の外に届く。
+          # パターンは、Feature を発行する OCI のリポジトリ名の、1 つの構成要素のものである。
+          if [ "${FEATURE}" = _global ]; then
+            test_dir=test/_global
+            no_scenarios='There are no global scenarios to test'
+          elif [[ "${FEATURE}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            if [ ! -f "src/${FEATURE}/devcontainer-feature.json" ]; then
+              echo "::error::'${FEATURE}' is not a Feature of this repository: src/${FEATURE}/devcontainer-feature.json is missing."
+              exit 1
+            fi
+            test_dir="test/${FEATURE}"
+            no_scenarios="The Feature '${FEATURE}' has no scenarios to test"
+            # `test.sh` が無ければ CLI も自動生成のテストを失敗させるが、ここで 1 回ではなく、matrix の
+            # ジョブごとに失敗する。
+            if [ ! -f "${test_dir}/test.sh" ]; then
+              echo "::error::The Feature '${FEATURE}' has no test with the default options: ${test_dir}/test.sh is missing."
+              exit 1
+            fi
+          else
+            echo "::error::'${FEATURE}' is neither _global nor a Feature ID this workflow accepts: lowercase letters and digits, in groups separated by a single '.', '_', or '-'. ${fix_feature}"
+            exit 1
+          fi
+          # CLI（バージョン 0.89.0 で確かめた）は、`scenarios.json` が無くても警告を出すだけで、シナリオが
+          # 1 つも動かなくても成功する。どの Feature にも、テストするときの `test/_global` にも、シナリオが
+          # 1 つ以上要る（dev-container-feature-development プラグインの `feature-testing` スキルを参照）。
+          # ファイルが無いか空なら、シナリオを書いていないか、消してしまったということである。
+          if [ ! -f "${test_dir}/scenarios.json" ]; then
+            echo "::error::${no_scenarios}: ${test_dir}/scenarios.json is missing."
+            exit 1
+          fi
+          # CLI はコメントと末尾のカンマも読めるが、`jq` は受け付けない。
+          if ! jq empty "${test_dir}/scenarios.json"; then
+            echo "::error::${test_dir}/scenarios.json is not strict JSON. Remove any comments and trailing commas."
+            exit 1
+          fi
+          if ! check 'type == "object" and length > 0' "${test_dir}/scenarios.json"; then
+            echo "::error::${no_scenarios}: ${test_dir}/scenarios.json must be a JSON object with at least one scenario."
+            exit 1
+          fi
+          # 既定値は置かない。既定値があると、後で `RUNNERS` にアーキテクチャーを足したときに、そのアーキテクチャー
+          # 向けのビルドが上流に無い Feature も含めて、どの Feature も黙ってそこでテストされるようになる。CLI は
+          # このファイルを読まず、テストのディレクトリのほかのファイルと一緒にコピーするだけである。
+          architectures_file="${test_dir}/architectures.json"
+          fix_architectures="Fix ${architectures_file}."
+          if [ ! -f "${architectures_file}" ]; then
+            echo "::error::The architectures to test '${FEATURE}' on are not listed: ${architectures_file} is missing. Write them as a JSON array of the architectures to test on, chosen from $(jq -c 'keys_unsorted' <<< "${RUNNERS}")."
+            exit 1
+          fi
+          # 複数の JSON の値が続くファイルを、値ごとに確かめずに弾くため、`-s` で 1 つの配列にまとめて読む。
+          # JSON でないファイルは、フィルターが動く前に `jq -s` が弾くので、別に確かめる。
+          if ! jq -s empty "${architectures_file}" ||
+            ! check -s 'length == 1 and (.[0] | type == "array" and length > 0 and all(type == "string"))' "${architectures_file}"; then
+            echo "::error::${architectures_file} must be a non-empty JSON array of strings. ${fix_architectures}"
+            exit 1
+          fi
+          architectures="$(jq -c '.' "${architectures_file}")"
+          if ! check 'length == (unique | length)' <<< "${architectures}"; then
+            echo "::error::${architectures_file} lists an architecture more than once: ${architectures}. ${fix_architectures}"
+            exit 1
+          fi
+          # 未知の名前を出力して空かどうかではなく、`jq` の終了ステータスで決める。入力の空文字列は空行として
+          # 出力され、未知の名前が無いように読めてしまうためである。
+          # `check` はフィルターを `jq` に渡し、その変数は展開しないのが正しいが、ShellCheck にはそれが
+          # 分からない。
+          # shellcheck disable=SC2016
+          if ! check --argjson runners "${RUNNERS}" 'all(.[]; . as $arch | $runners | has($arch))' <<< "${architectures}"; then
+            unknown="$(jq -c --argjson runners "${RUNNERS}" 'map(select(. as $arch | $runners | has($arch) | not))' <<< "${architectures}")"
+            echo "::error::${architectures_file} lists ones this workflow does not test: ${unknown}. Supported: $(jq -c 'keys_unsorted' <<< "${RUNNERS}"). ${fix_architectures}"
+            exit 1
+          fi
+          runners="$(jq -c '.' <<< "${RUNNERS}")"
+          echo "architectures=${architectures}" >> "${GITHUB_OUTPUT}"
+          echo "runners=${runners}" >> "${GITHUB_OUTPUT}"
+          echo "Architectures: ${architectures}"
+
+  # 以下のジョブには name を付けない。GitHub が、呼ぶ側のジョブの名前の後に、ジョブ ID と matrix の値を
+  # 続けた名前（`test (mytool) / autogenerated (arm64, debian:13)` など）を付けるようにするためである。
+  # matrix の式を含む name は、ジョブを飛ばしたときに式が展開されずに出る。値は matrix のキーの順に並び、
+  # dev-container-feature-development プラグインの `run-feature-tests` スキルがこの名前で結果を読むので、
+  # キーとその順番を変えない。
+  autogenerated:
+    needs: targets
+    if: inputs.feature != '_global'
+    runs-on: ${{ fromJSON(needs.targets.outputs.runners)[matrix.arch] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.targets.outputs.architectures) }}
+        baseImage: ${{ fromJSON(inputs.base-images) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Install devcontainer CLI"
+        run: npm install -g "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}"
+
+      - name: "Testing '${{ inputs.feature }}' on ${{ matrix.arch }} against '${{ matrix.baseImage }}'"
+        env:
+          FEATURE: ${{ inputs.feature }}
+          BASE_IMAGE: ${{ matrix.baseImage }}
+        run: devcontainer features test --skip-scenarios -f "${FEATURE}" -i "${BASE_IMAGE}" .
+
+  scenarios:
+    needs: targets
+    if: inputs.feature != '_global'
+    runs-on: ${{ fromJSON(needs.targets.outputs.runners)[matrix.arch] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.targets.outputs.architectures) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Install devcontainer CLI"
+        run: npm install -g "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}"
+
+      - name: "Testing '${{ inputs.feature }}' scenarios on ${{ matrix.arch }}"
+        env:
+          FEATURE: ${{ inputs.feature }}
+        run: devcontainer features test -f "${FEATURE}" --skip-autogenerated --skip-duplicated .
+
+  # negative テスト（`test/<id>/negative/` のスクリプト）を実行する。`devcontainer features test` では
+  # 確かめられない失敗と、duplicate テストでは確かめられない 2 回目の実行を受け持つ。スクリプトはコンテナー
+  # の中ではなくランナーで動き、要るコンテナーをそれぞれ `docker run` で起動する。スクリプトは、成功した
+  # ときに 0、このランナーのアーキテクチャーに当てはまらないときに 77 で終わる。それ以外の終了ステータスは
+  # 失敗である。書き方は、dev-container-feature-development プラグインの `feature-testing` スキルにある。
+  negative:
+    needs: targets
+    if: inputs.feature != '_global'
+    runs-on: ${{ fromJSON(needs.targets.outputs.runners)[matrix.arch] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.targets.outputs.architectures) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Running negative tests of '${{ inputs.feature }}' on ${{ matrix.arch }}"
+        env:
+          FEATURE: ${{ inputs.feature }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=("test/${FEATURE}/negative/"*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "The Feature '${FEATURE}' has no negative tests."
+            exit 0
+          fi
+          # 失敗したケースをすべてログに出すため、失敗した後も残りのスクリプトを実行する。
+          failed=0
+          for script in "${scripts[@]}"; do
+            echo "::group::${script}"
+            status=0
+            bash "${script}" || status=$?
+            echo "::endgroup::"
+            case "${status}" in
+              0) echo "Passed: ${script}" ;;
+              77) echo "::notice::Not run on ${ARCH}: ${script} does not apply to this architecture." ;;
+              *)
+                echo "::error::${script} failed with exit status ${status}."
+                failed=1
+                ;;
+            esac
+          done
+          exit "${failed}"
+
+  global:
+    needs: targets
+    if: inputs.feature == '_global'
+    runs-on: ${{ fromJSON(needs.targets.outputs.runners)[matrix.arch] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.targets.outputs.architectures) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: "Install devcontainer CLI"
+        run: npm install -g "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}"
+
+      - name: "Testing global scenarios on ${{ matrix.arch }}"
+        run: devcontainer features test --global-scenarios-only .

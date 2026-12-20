@@ -4,19 +4,19 @@ on:
   workflow_call:
     inputs:
       feature:
-        description: "The ID of the Feature to test, or _global for the scenarios in test/_global."
+        description: "テストする Feature の ID。test/_global のシナリオをテストするときは _global。"
         type: string
         required: true
       devcontainer-cli-version:
-        description: "The version of the devcontainer CLI to run the tests with, as X.Y.Z."
+        description: "テストの実行に使う devcontainer CLI のバージョン。X.Y.Z の形で書く。"
         type: string
         required: true
       base-images:
-        description: "The base images to run the auto-generated tests on, as a JSON array."
+        description: "自動生成のテストを実行するベース イメージ。JSON の配列で渡す。"
         type: string
         required: true
       runners:
-        description: "The runner of each architecture, as a JSON object."
+        description: "アーキテクチャーごとのランナー。JSON のオブジェクトで渡す。"
         type: string
         required: true
 
@@ -27,8 +27,8 @@ env:
   DEVCONTAINER_CLI_VERSION: ${{ inputs.devcontainer-cli-version }}
 
 jobs:
-  # Checks the inputs and the test files, and outputs the architectures and the native runner of each
-  # architecture.
+  # 入力とテストのファイルを確かめ、テストするアーキテクチャーと、アーキテクチャーごとのネイティブの
+  # ランナーを出力する。
   targets:
     runs-on: ubuntu-latest
     outputs:
@@ -37,8 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      # Inputs are passed through the environment rather than expanded into the script, so that they
-      # can never be interpreted as shell code.
+      # 入力は、スクリプトに展開せずに環境変数で渡す。シェルのコードとして解釈されないようにするためである。
       - name: "Check the inputs and the test files"
         id: targets
         env:
@@ -46,10 +45,10 @@ jobs:
           RUNNERS: ${{ inputs.runners }}
         run: |
           set -euo pipefail
-          # The ID comes from a directory name under `src/`, so a wrong ID is fixed by renaming it.
+          # ID は `src/` の下のディレクトリ名から来るので、誤った ID は名前を変えて直す。
           fix_feature="Rename the Feature: src/${FEATURE}, test/${FEATURE}, and the id in its devcontainer-feature.json."
-          # Runs a check with `jq`. Returns 1 when the check is false, and stops the step when `jq` itself
-          # fails, so that a broken filter is not reported as a wrong input.
+          # `jq` で確かめる。確かめた結果が偽なら 1 を返す。`jq` そのものが失敗したときは、ステップを止める。
+          # 壊れたフィルターを、誤った入力として報告しないためである。
           check() {
             local status=0
             jq -e "$@" >/dev/null || status=$?
@@ -59,11 +58,9 @@ jobs:
             fi
             return "${status}"
           }
-          # The ID is checked before it is used in a path. Without the check, a value such as
-          # `op/../locale` passes as the Feature `locale`, and one with `../` reaches outside `src/` and
-          # `test/`.
-          # The pattern is that of a component of an OCI repository name, under which Features are
-          # published.
+          # ID は、パスに使う前に確かめる。確かめないと、`op/../locale` のような値が Feature `locale` として
+          # 通り、`../` を含む値は `src/` と `test/` の外に届く。
+          # パターンは、Feature を発行する OCI のリポジトリ名の、1 つの構成要素のものである。
           if [ "${FEATURE}" = _global ]; then
             test_dir=test/_global
             no_scenarios='There are no global scenarios to test'
@@ -74,8 +71,8 @@ jobs:
             fi
             test_dir="test/${FEATURE}"
             no_scenarios="The Feature '${FEATURE}' has no scenarios to test"
-            # The CLI fails the auto-generated tests without `test.sh` too, but in each job of the matrix
-            # rather than once here.
+            # `test.sh` が無ければ CLI も自動生成のテストを失敗させるが、ここで 1 回ではなく、matrix の
+            # ジョブごとに失敗する。
             if [ ! -f "${test_dir}/test.sh" ]; then
               echo "::error::The Feature '${FEATURE}' has no test with the default options: ${test_dir}/test.sh is missing."
               exit 1
@@ -84,16 +81,15 @@ jobs:
             echo "::error::'${FEATURE}' is neither _global nor a Feature ID this workflow accepts: lowercase letters and digits, in groups separated by a single '.', '_', or '-'. ${fix_feature}"
             exit 1
           fi
-          # The CLI (checked with version 0.89.0) only warns about a missing `scenarios.json`, and passes
-          # when no scenario runs. Every Feature, and `test/_global` when it is tested, must have at
-          # least one scenario (see the `feature-testing` skill of the dev-container-feature-development
-          # plugin), so a missing or empty file means that the scenarios were never written or were
-          # removed.
+          # CLI（バージョン 0.89.0 で確かめた）は、`scenarios.json` が無くても警告を出すだけで、シナリオが
+          # 1 つも動かなくても成功する。どの Feature にも、テストするときの `test/_global` にも、シナリオが
+          # 1 つ以上要る（dev-container-feature-development プラグインの `feature-testing` スキルを参照）。
+          # ファイルが無いか空なら、シナリオを書いていないか、消してしまったということである。
           if [ ! -f "${test_dir}/scenarios.json" ]; then
             echo "::error::${no_scenarios}: ${test_dir}/scenarios.json is missing."
             exit 1
           fi
-          # The CLI also reads comments and trailing commas, which `jq` rejects.
+          # CLI はコメントと末尾のカンマも読めるが、`jq` は受け付けない。
           if ! jq empty "${test_dir}/scenarios.json"; then
             echo "::error::${test_dir}/scenarios.json is not strict JSON. Remove any comments and trailing commas."
             exit 1
@@ -102,18 +98,17 @@ jobs:
             echo "::error::${no_scenarios}: ${test_dir}/scenarios.json must be a JSON object with at least one scenario."
             exit 1
           fi
-          # There is no default: a default would silently extend every Feature to an architecture added to
-          # `RUNNERS` later, including Features whose upstream has no build for it. The CLI does not read
-          # this file; it only copies it along with the rest of the test directory.
+          # 既定値は置かない。既定値があると、後で `RUNNERS` にアーキテクチャーを足したときに、そのアーキテクチャー
+          # 向けのビルドが上流に無い Feature も含めて、どの Feature も黙ってそこでテストされるようになる。CLI は
+          # このファイルを読まず、テストのディレクトリのほかのファイルと一緒にコピーするだけである。
           architectures_file="${test_dir}/architectures.json"
           fix_architectures="Fix ${architectures_file}."
           if [ ! -f "${architectures_file}" ]; then
             echo "::error::The architectures to test '${FEATURE}' on are not listed: ${architectures_file} is missing. Write them as a JSON array of the architectures to test on, chosen from $(jq -c 'keys_unsorted' <<< "${RUNNERS}")."
             exit 1
           fi
-          # Slurped, so that several JSON values in a row are rejected instead of being checked one by
-          # one. A file that is not JSON at all is rejected by `jq -s` before the filter runs, so it is
-          # checked separately.
+          # 複数の JSON の値が続くファイルを、値ごとに確かめずに弾くため、`-s` で 1 つの配列にまとめて読む。
+          # JSON でないファイルは、フィルターが動く前に `jq -s` が弾くので、別に確かめる。
           if ! jq -s empty "${architectures_file}" ||
             ! check -s 'length == 1 and (.[0] | type == "array" and length > 0 and all(type == "string"))' "${architectures_file}"; then
             echo "::error::${architectures_file} must be a non-empty JSON array of strings. ${fix_architectures}"
@@ -124,10 +119,10 @@ jobs:
             echo "::error::${architectures_file} lists an architecture more than once: ${architectures}. ${fix_architectures}"
             exit 1
           fi
-          # Decided by the exit status of `jq`, not by whether the unknown names it prints are empty: an
-          # empty string in the input prints as an empty line, which would read as no unknown names.
-          # ShellCheck does not see that `check` passes the filter to `jq`, whose variables are meant
-          # to stay unexpanded.
+          # 未知の名前を出力して空かどうかではなく、`jq` の終了ステータスで決める。入力の空文字列は空行として
+          # 出力され、未知の名前が無いように読めてしまうためである。
+          # `check` はフィルターを `jq` に渡し、その変数は展開しないのが正しいが、ShellCheck にはそれが
+          # 分からない。
           # shellcheck disable=SC2016
           if ! check --argjson runners "${RUNNERS}" 'all(.[]; . as $arch | $runners | has($arch))' <<< "${architectures}"; then
             unknown="$(jq -c --argjson runners "${RUNNERS}" 'map(select(. as $arch | $runners | has($arch) | not))' <<< "${architectures}")"
@@ -139,12 +134,11 @@ jobs:
           echo "runners=${runners}" >> "${GITHUB_OUTPUT}"
           echo "Architectures: ${architectures}"
 
-  # The jobs below have no name, so that GitHub names each by its job ID followed by the matrix
-  # values, after the name of the calling job, such as `test (mytool) / autogenerated (arm64,
-  # debian:13)`. A name with matrix expressions would show the expressions unexpanded while the job
-  # is skipped. The values follow the order of the matrix keys, and the `run-feature-tests` skill of
-  # the dev-container-feature-development plugin reads the results by these names, so keep the keys
-  # and their order.
+  # 以下のジョブには name を付けない。GitHub が、呼ぶ側のジョブの名前の後に、ジョブ ID と matrix の値を
+  # 続けた名前（`test (mytool) / autogenerated (arm64, debian:13)` など）を付けるようにするためである。
+  # matrix の式を含む name は、ジョブを飛ばしたときに式が展開されずに出る。値は matrix のキーの順に並び、
+  # dev-container-feature-development プラグインの `run-feature-tests` スキルがこの名前で結果を読むので、
+  # キーとその順番を変えない。
   autogenerated:
     needs: targets
     if: inputs.feature != '_global'
@@ -185,12 +179,11 @@ jobs:
           FEATURE: ${{ inputs.feature }}
         run: devcontainer features test -f "${FEATURE}" --skip-autogenerated --skip-duplicated .
 
-  # Runs the negative tests, the scripts in `test/<id>/negative/`, which cover what
-  # `devcontainer features test` cannot: failures, and second runs that the duplicate test cannot
-  # exercise. They run on the runner rather than in a container, and each starts the containers it
-  # needs with `docker run`. A script exits 0 when the case passes, and 77 when the case does not
-  # apply to the architecture of this runner; any other status is a failure. The `feature-testing`
-  # skill of the dev-container-feature-development plugin describes how to write them.
+  # negative テスト（`test/<id>/negative/` のスクリプト）を実行する。`devcontainer features test` では
+  # 確かめられない失敗と、duplicate テストでは確かめられない 2 回目の実行を受け持つ。スクリプトはコンテナー
+  # の中ではなくランナーで動き、要るコンテナーをそれぞれ `docker run` で起動する。スクリプトは、成功した
+  # ときに 0、このランナーのアーキテクチャーに当てはまらないときに 77 で終わる。それ以外の終了ステータスは
+  # 失敗である。書き方は、dev-container-feature-development プラグインの `feature-testing` スキルにある。
   negative:
     needs: targets
     if: inputs.feature != '_global'
@@ -214,7 +207,7 @@ jobs:
             echo "The Feature '${FEATURE}' has no negative tests."
             exit 0
           fi
-          # Every script runs, also after a failure, so that the log shows all the cases that fail.
+          # 失敗したケースをすべてログに出すため、失敗した後も残りのスクリプトを実行する。
           failed=0
           for script in "${scripts[@]}"; do
             echo "::group::${script}"

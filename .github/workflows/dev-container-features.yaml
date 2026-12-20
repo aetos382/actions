@@ -1,21 +1,21 @@
 # Dev Container Features のリポジトリの CI。Feature の検証、ShellCheck、README の確認と、各 Feature の
-# テストを行う。呼ぶ側には、ほかに集約ジョブ ci-passed を置く（README.md を参照）。
+# テストを行う。使い方は、リポジトリのルートの README.md を参照。
 #
-# 呼ぶ側のリポジトリを checkout して検査する。ジョブのコメントは英語で、呼ぶ側のログに出るエラーも英語にする。
+# 呼ぶ側のリポジトリを checkout して検査する。エラーのメッセージは、呼ぶ側のログに出るので英語にする。
 name: "Dev Container Features"
 on:
   workflow_call:
     inputs:
       devcontainer-cli-version:
-        description: "The version of the devcontainer CLI to run the tests and generate the READMEs with, as X.Y.Z."
+        description: "テストの実行と README の生成に使う devcontainer CLI のバージョン。X.Y.Z の形で書く。"
         type: string
         required: true
       base-images:
-        description: "The base images that every Feature is tested on, one per line. These are the platforms the repository supports."
+        description: "どの Feature もテストするベース イメージ。1 行に 1 つ書く。リポジトリが対応するプラットフォームである。"
         type: string
         required: true
       runners:
-        description: "The architectures the repository supports, one '<architecture>: <runner label>' per line."
+        description: "リポジトリが対応するアーキテクチャー。1 行に 1 つ、'<アーキテクチャー>: <ランナーのラベル>' の形で書く。"
         type: string
         required: true
 
@@ -43,16 +43,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      # ShellCheck is preinstalled on the GitHub-hosted Ubuntu runners. Scripts are collected from `git`
-      # so that adding one needs no change here; a script without the `.sh` extension is out of scope.
-      # The file list is printed because ShellCheck says nothing on success.
+      # ShellCheck は GitHub ホステッドの Ubuntu ランナーに入っている。スクリプトは `git` から集めるので、
+      # スクリプトを足してもここを変えなくてよい。拡張子 `.sh` の無いスクリプトは対象にしない。
+      # ShellCheck は成功したときに何も出さないので、ファイルの一覧を出す。
       - name: "Run ShellCheck"
         run: |
           set -euo pipefail
           mapfile -d '' -t files < <(git ls-files -z '*.sh')
           if [ "${#files[@]}" -eq 0 ]; then
-            # An empty selection is expected only before the first Feature is added. Once `src/` has a
-            # Feature, it means the pathspec is broken.
+            # 1 つも一致しないのは、最初の Feature を足す前だけである。`src/` に Feature があるのに
+            # 一致しないなら、pathspec が壊れている。
             if compgen -G 'src/*/devcontainer-feature.json' >/dev/null; then
               echo '::error::No shell script matched the pathspec. The file selection is broken.' >&2
               exit 1
@@ -63,22 +63,21 @@ jobs:
           printf 'Checking %s\n' "${files[@]}"
           shellcheck -- "${files[@]}"
 
-  # Each Feature's `README.md` is generated from its `devcontainer-feature.json` and `NOTES.md`, and
-  # committed with the change that affects it. This job generates them again and fails when a
-  # committed one differs, so that a stale README is caught in the pull request, before a release
-  # publishes it.
+  # 各 Feature の `README.md` は、`devcontainer-feature.json` と `NOTES.md` から生成し、それに影響する変更と
+  # 一緒にコミットする。このジョブは README を生成し直し、コミットされたものと違えば失敗する。古い README を、
+  # リリースで公開される前に、プル リクエストで見つけるためである。
   readme:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
 
-      # Existing READMEs are removed first, so that when the CLI skips a Feature (it only logs an
-      # error for a `devcontainer-feature.json` in which it finds no `id`), its committed README
-      # shows up as a deleted file. A skipped Feature without a committed README does not show up
-      # here; the `validate` job fails on it. `git add --intent-to-add` makes a generated README
-      # that was never committed show up in `git diff` too. `--project-folder` is the folder that
-      # holds the Feature directories, despite the CLI's help text: given the repository root, it
-      # generates nothing.
+      # 先に既存の README を消しておく。CLI が Feature を飛ばしたとき（`id` の無い
+      # `devcontainer-feature.json` には、エラーをログに出すだけで終わる）、コミットされた README が
+      # 消えたファイルとして差分に出るようにするためである。コミットされた README の無い Feature を
+      # 飛ばしたときは、ここでは差分に出ないが、`validate` ジョブが失敗する。`git add --intent-to-add` で、
+      # 一度もコミットされていない README を生成したときも `git diff` に出るようにする。CLI のヘルプの
+      # 説明とは違い、`--project-folder` には Feature のディレクトリを入れたフォルダーを渡す。リポジトリの
+      # ルートを渡すと、何も生成しない。
       - name: "Check that each README.md is generated"
         run: |
           set -euo pipefail
@@ -98,8 +97,8 @@ jobs:
             exit 1
           fi
 
-  # Lists what the `test` job tests: every Feature under `src/`, and `_global` when
-  # `test/_global/scenarios.json` exists. A Feature added to `src/` is tested with no change here.
+  # `test` ジョブでテストするものを並べる。`src/` の下のすべての Feature と、`test/_global/scenarios.json`
+  # があれば `_global` である。`src/` に Feature を足しても、ここを変えなくてよい。
   features:
     runs-on: ubuntu-latest
     outputs:
@@ -109,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      # The lists are checked once here, rather than in every call of the test workflow.
+      # 一覧は、テストのワークフローを呼ぶたびにではなく、ここで 1 回だけ確かめる。
       - name: "Check the base images and the runners"
         id: lists
         env:
@@ -117,7 +116,7 @@ jobs:
           RUNNERS: ${{ inputs.runners }}
         run: |
           set -euo pipefail
-          # One image per line. Blank lines are ignored.
+          # 1 行に 1 つのイメージ。空行は無視する。
           images="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${BASE_IMAGES}")"
           if ! jq -e 'length > 0 and all(test("^[^\\s]+$"))' <<< "${images}" >/dev/null; then
             echo "::error::base-images must list at least one image, one per line: ${images}"
@@ -127,7 +126,7 @@ jobs:
             echo "::error::base-images lists an image more than once: ${images}"
             exit 1
           fi
-          # One `<architecture>: <runner label>` per line. Blank lines are ignored.
+          # 1 行に 1 つの `<アーキテクチャー>: <ランナーのラベル>`。空行は無視する。
           lines="$(jq -Rnc '[inputs | gsub("^\\s+|\\s+$"; "") | select(. != "")]' <<< "${RUNNERS}")"
           if ! jq -e 'length > 0 and all(test("^[a-z0-9_]+: *[^\\s:]+$"))' <<< "${lines}" >/dev/null; then
             echo "::error::runners must list at least one line of the form '<architecture>: <runner label>': ${lines}"
@@ -156,17 +155,17 @@ jobs:
           if [ -e test/_global/scenarios.json ]; then
             targets+=(_global)
           fi
-          # ShellCheck does not see that `$ARGS` belongs to `jq`, where it is meant to stay unexpanded.
+          # `$ARGS` は `jq` の変数で、展開しないのが正しいが、ShellCheck にはそれが分からない。
           # shellcheck disable=SC2016
           json="$(jq -nc '$ARGS.positional' --args ${targets[@]+"${targets[@]}"})"
           echo "targets=${json}" >> "${GITHUB_OUTPUT}"
           echo "Targets: ${json}"
 
-  # Tests each Feature with `dev-container-feature-test.yaml`, on the architectures in `test/<id>/architectures.json`.
-  # The jobs that each call generates do not count toward the limit of 256 jobs of this matrix.
+  # 各 Feature を、`test/<id>/architectures.json` のアーキテクチャーで、`dev-container-feature-test.yaml` で
+  # テストする。呼ぶたびにできるジョブは、この matrix のジョブ数の上限 256 には数えない。
   test:
     needs: features
-    # A matrix with no values fails the run, so the job is skipped until the first Feature is added.
+    # 値の無い matrix は実行を失敗させるので、最初の Feature を足すまではジョブを飛ばす。
     if: needs.features.outputs.targets != '[]'
     strategy:
       fail-fast: false

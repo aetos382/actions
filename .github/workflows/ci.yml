@@ -20,39 +20,23 @@ jobs:
   # 分からず、pre-commit hook は迂回できるので、ここで止める。
   actions-lock:
     runs-on: ubuntu-latest
-    env:
-      # 拡張機能の取得と、--verify が行う GitHub API の呼び出しに使う。
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Verify actions.lock
+      # verify-actions-lock は constraints.ghActionsLock のバージョンで検証する。devcontainer の
+      # バージョンも同じでなければならない。preset が両方を更新するが、一致していることは他では
+      # 検査していない。
+      - name: Compare the versions of gh-actions-lock
         run: |
           set -euo pipefail
-          # devcontainer と同じバージョンで検証する。
           source .devcontainer/versions.sh
-          # Renovate は constraints.ghActionsLock のバージョンで actions.lock を作り直すので、同じ値で
-          # なければならない。preset が両方を更新するが、一致していることは他では検査していない。
           constraint="$(jq -r '.constraints.ghActionsLock' renovate.json)"
           if [ "${constraint}" != "${GH_ACTIONS_LOCK_VERSION}" ]; then
             echo "::error::constraints.ghActionsLock in renovate.json (${constraint}) differs from GH_ACTIONS_LOCK_VERSION in .devcontainer/versions.sh (${GH_ACTIONS_LOCK_VERSION})." >&2
             exit 1
           fi
-          gh extension install github/gh-actions-lock --pin "${GH_ACTIONS_LOCK_VERSION}"
-          # 終了コードだけでは判定しない。GitHub API に届かないと、コミットを確かめられなかったことを
-          # warning の finding として出すだけで、終了コード 0 で終わるため。
-          # info の finding（削除済みワークフローの記録など）は許す。v0.2.0 で確認。
-          status=0
-          result="$(gh actions-lock --no-fix --no-interactive --verify --json=valid,findings)" || status=$?
-          printf '%s\n' "${result}"
-          if [ "${status}" -ne 0 ]; then
-            exit "${status}"
-          fi
-          if ! jq -e '.valid == true and all(.findings[]; .severity == "info")' <<<"${result}" >/dev/null; then
-            echo "::error::gh actions-lock reported findings, or could not verify the pinned commits." >&2
-            exit 1
-          fi
+      - uses: $/verify-actions-lock
 
   shellcheck:
     runs-on: ubuntu-latest

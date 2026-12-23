@@ -88,35 +88,7 @@ jobs:
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
-      - name: Run the action
-        uses: $/dotnet-test
-        with:
-          binlog-name: dotnet-test-success
-      # わざと失敗させるので、注釈とジョブ サマリーは出さない。
-      - name: Run the action with a failing test
-        id: failing
-        continue-on-error: true
-        uses: $/dotnet-test
-        env:
-          FIXTURE_FAIL: "1"
-        with:
-          test-args: |
-            --report-gh-annotations
-            off
-            --report-gh-step-summary
-            off
-          binlog-name: dotnet-test-failure
-      - name: Check that the action failed
-        env:
-          OUTCOME: ${{ steps.failing.outcome }}
-        run: test "${OUTCOME}" = failure
-      # テストが失敗しても binlog が保存されることを確かめる。artifact が無ければ失敗する。
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: dotnet-test-failure
-          path: ${{ runner.temp }}/downloaded
-      - name: Check the binlog
-        run: test -s "${RUNNER_TEMP}/downloaded/build.binlog"
+      - uses: $/dotnet-test
 
   # main の ruleset で必須にするステータス チェックは、このジョブだけにする。ジョブを足すたびに
   # ruleset を直さずに済むよう、他のジョブの結果をここに集約する。

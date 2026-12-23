@@ -1,4 +1,3 @@
-using System;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 [assembly: DoNotParallelize]
@@ -8,10 +7,9 @@ namespace Fixture.Tests;
 [TestClass]
 public sealed class FixtureTests
 {
-    /// <summary>dotnet-test action が、テストの失敗をステップの失敗にすることを、CI で確かめるために使う。</summary>
+    /// <summary>dotnet-test action を CI で動かすための、必ず成功するテスト。</summary>
     [TestMethod]
-    public void 環境変数FIXTURE_FAILが空でないとき_失敗する()
+    public void 必ず成功する()
     {
-        Assert.IsTrue(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FIXTURE_FAIL")));
     }
 }

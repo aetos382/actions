@@ -74,6 +74,50 @@ jobs:
           printf 'Checking %s\n' "${files[@]}"
           shellcheck -- "${files[@]}"
 
+  # dotnet-test action を、小さなソリューションで動かす。
+  dotnet-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # action はリポジトリの直下のソリューションをビルドするので、直下に写す。Renovate は test や
+      # tests という名前のディレクトリを更新の対象から外すので、.github/fixtures に置いている。
+      - name: Copy the fixture to the root
+        run: cp -R .github/fixtures/dotnet-test/. .
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Run the action
+        uses: $/dotnet-test
+        with:
+          binlog-name: dotnet-test-success
+      # わざと失敗させるので、注釈とジョブ サマリーは出さない。
+      - name: Run the action with a failing test
+        id: failing
+        continue-on-error: true
+        uses: $/dotnet-test
+        env:
+          FIXTURE_FAIL: "1"
+        with:
+          test-args: |
+            --report-gh-annotations
+            off
+            --report-gh-step-summary
+            off
+          binlog-name: dotnet-test-failure
+      - name: Check that the action failed
+        env:
+          OUTCOME: ${{ steps.failing.outcome }}
+        run: test "${OUTCOME}" = failure
+      # テストが失敗しても binlog が保存されることを確かめる。artifact が無ければ失敗する。
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: dotnet-test-failure
+          path: ${{ runner.temp }}/downloaded
+      - name: Check the binlog
+        run: test -s "${RUNNER_TEMP}/downloaded/build.binlog"
+
   # main の ruleset で必須にするステータス チェックは、このジョブだけにする。ジョブを足すたびに
   # ruleset を直さずに済むよう、他のジョブの結果をここに集約する。
   # ジョブを足したら needs にも足す。足し忘れると ci-passed action が失敗する。
@@ -83,7 +127,7 @@ jobs:
     # 依存するジョブが失敗すると、既定ではこのジョブは skipped になる。skipped は必須チェックを
     # 通ってしまうので、always() で必ず実行して、action で失敗させる。
     if: always()
-    needs: [renovate-config, actions-lock, shellcheck]
+    needs: [renovate-config, actions-lock, shellcheck, dotnet-test]
     runs-on: ubuntu-latest
     permissions:
       # action がワークフローのファイルを API で読むのに使う。

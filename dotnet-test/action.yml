@@ -1,0 +1,43 @@
+name: dotnet-test
+description: >-
+  .NET のソリューションをビルドしてテストし、テスト結果とカバレッジを GitHub Actions に表示する。
+  ビルドの binlog は、成否に関わらず artifact に保存する。
+
+inputs:
+  build-args:
+    description: >-
+      dotnet build に足す引数。1 行に 1 つ書く。
+    required: false
+    default: ''
+  test-args:
+    description: >-
+      dotnet test に足す引数。1 行に 1 つ書く。
+    required: false
+    default: ''
+  binlog-name:
+    description: >-
+      binlog を保存する artifact の名前。
+    required: false
+    default: build-binlog
+
+runs:
+  using: composite
+  steps:
+    - name: Build
+      shell: bash
+      env:
+        EXTRA_ARGS: ${{ inputs.build-args }}
+      run: bash "${GITHUB_ACTION_PATH}/dotnet-test.sh" build
+
+    - name: Test
+      shell: bash
+      env:
+        EXTRA_ARGS: ${{ inputs.test-args }}
+      run: bash "${GITHUB_ACTION_PATH}/dotnet-test.sh" test
+
+    - name: Upload the binlog
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ${{ inputs.binlog-name }}
+        path: ${{ runner.temp }}/dotnet-test/build.binlog

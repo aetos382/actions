@@ -7,6 +7,7 @@ aetos382 のリポジトリで共通して使う GitHub Actions の action と�
 | action | 内容 |
 | --- | --- |
 | [ci-passed](ci-passed/README.md) | ほかのジョブの結果を 1 つのチェックにまとめる集約ジョブの検査 |
+| [dotnet-test](dotnet-test/README.md) | .NET のソリューションのビルドとテスト、結果とカバレッジの表示、binlog の保存 |
 
 ## 再利用可能ワークフロー
 

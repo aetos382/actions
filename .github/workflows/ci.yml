@@ -74,6 +74,22 @@ jobs:
           printf 'Checking %s\n' "${files[@]}"
           shellcheck -- "${files[@]}"
 
+  # dotnet-test action を、小さなソリューションで動かす。
+  dotnet-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # action はリポジトリの直下のソリューションをビルドするので、直下に写す。Renovate は test や
+      # tests という名前のディレクトリを更新の対象から外すので、.github/fixtures に置いている。
+      - name: Copy the fixture to the root
+        run: cp -R .github/fixtures/dotnet-test/. .
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: $/dotnet-test
+
   # main の ruleset で必須にするステータス チェックは、このジョブだけにする。ジョブを足すたびに
   # ruleset を直さずに済むよう、他のジョブの結果をここに集約する。
   # ジョブを足したら needs にも足す。足し忘れると ci-passed action が失敗する。
@@ -83,7 +99,7 @@ jobs:
     # 依存するジョブが失敗すると、既定ではこのジョブは skipped になる。skipped は必須チェックを
     # 通ってしまうので、always() で必ず実行して、action で失敗させる。
     if: always()
-    needs: [renovate-config, actions-lock, shellcheck]
+    needs: [renovate-config, actions-lock, shellcheck, dotnet-test]
     runs-on: ubuntu-latest
     permissions:
       # action がワークフローのファイルを API で読むのに使う。

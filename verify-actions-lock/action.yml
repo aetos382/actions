@@ -3,12 +3,21 @@ description: >-
   ワークフローの uses と .github/workflows/actions.lock が対応していることと、ロックファイルの
   コミットが正しいことを、gh-actions-lock で確かめる。
 
+inputs:
+  exclude:
+    description: >-
+      検査しないワークフローのパス。リポジトリの直下からの相対パスを、1 行に 1 つ書く。
+      存在しないファイルを書くと失敗する。
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
     - name: Verify actions.lock
       shell: bash
       env:
+        EXCLUDE: ${{ inputs.exclude }}
         # 拡張機能の取得と、--verify が行う GitHub API の呼び出しに使う。
         GH_TOKEN: ${{ github.token }}
       run: bash "${GITHUB_ACTION_PATH}/verify-actions-lock.sh"

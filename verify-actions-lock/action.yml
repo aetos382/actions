@@ -1,0 +1,14 @@
+name: verify-actions-lock
+description: >-
+  ワークフローの uses と .github/workflows/actions.lock が対応していることと、ロックファイルの
+  コミットが正しいことを、gh-actions-lock で確かめる。
+
+runs:
+  using: composite
+  steps:
+    - name: Verify actions.lock
+      shell: bash
+      env:
+        # 拡張機能の取得と、--verify が行う GitHub API の呼び出しに使う。
+        GH_TOKEN: ${{ github.token }}
+      run: bash "${GITHUB_ACTION_PATH}/verify-actions-lock.sh"

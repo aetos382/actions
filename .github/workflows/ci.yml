@@ -17,7 +17,7 @@ jobs:
     uses: aetos382/renovate-presets/.github/workflows/renovate-config.yml@main
 
   # ワークフローと actions.lock のずれや、読めないロックファイルは、ワークフローを見ただけでは
-  # 分からず、pre-commit hook は迂回できるので、ここで止める。
+  # 分からないので、ここで止める。
   actions-lock:
     runs-on: ubuntu-latest
     steps:

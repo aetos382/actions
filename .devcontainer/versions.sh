@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# update-content.sh、pre-commit hook、CI で共有するツールのバージョン。source して使う。
+# update-content.sh と CI で共有するツールのバージョン。source して使う。
 # shellcheck disable=SC2034
 
 # gh の拡張機能 gh-actions-lock。renovate.json の constraints.ghActionsLock と同じ値にする。

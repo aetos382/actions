@@ -16,28 +16,6 @@ jobs:
   renovate-config:
     uses: aetos382/renovate-presets/.github/workflows/renovate-config.yml@main
 
-  # ワークフローと actions.lock のずれや、読めないロックファイルは、ワークフローを見ただけでは
-  # 分からないので、ここで止める。
-  actions-lock:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      # verify-actions-lock は constraints.ghActionsLock のバージョンで検証する。devcontainer の
-      # バージョンも同じでなければならない。preset が両方を更新するが、一致していることは他では
-      # 検査していない。
-      - name: Compare the versions of gh-actions-lock
-        run: |
-          set -euo pipefail
-          source .devcontainer/versions.sh
-          constraint="$(jq -r '.constraints.ghActionsLock' renovate.json)"
-          if [ "${constraint}" != "${GH_ACTIONS_LOCK_VERSION}" ]; then
-            echo "::error::constraints.ghActionsLock in renovate.json (${constraint}) differs from GH_ACTIONS_LOCK_VERSION in .devcontainer/versions.sh (${GH_ACTIONS_LOCK_VERSION})." >&2
-            exit 1
-          fi
-      - uses: $/verify-actions-lock
-
   shellcheck:
     runs-on: ubuntu-latest
     steps:
@@ -83,7 +61,7 @@ jobs:
     # 依存するジョブが失敗すると、既定ではこのジョブは skipped になる。skipped は必須チェックを
     # 通ってしまうので、always() で必ず実行して、action で失敗させる。
     if: always()
-    needs: [renovate-config, actions-lock, shellcheck, dotnet-test]
+    needs: [renovate-config, shellcheck, dotnet-test]
     runs-on: ubuntu-latest
     permissions:
       # action がワークフローのファイルを API で読むのに使う。

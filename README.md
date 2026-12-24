@@ -8,7 +8,6 @@ aetos382 のリポジトリで共通して使う GitHub Actions の action と�
 | --- | --- |
 | [ci-passed](ci-passed/README.md) | ほかのジョブの結果を 1 つのチェックにまとめる集約ジョブの検査 |
 | [dotnet-test](dotnet-test/README.md) | .NET のソリューションのビルドとテスト、結果とカバレッジの表示、binlog の保存 |
-| [verify-actions-lock](verify-actions-lock/README.md) | ワークフローの `uses` と gh-actions-lock のロックファイルが対応していることの検査 |
 
 ## 再利用可能ワークフロー
 
